@@ -2,9 +2,12 @@
 #include "GLRenderer.h"
 #include "../Controls/InputControls.h"
 #include "../Map.h"
+#include "../Sprite.h"
+#include "../GameState.h"
 #include "../../images/doors.ppm"
 #include "../../images/brick.ppm"
 #include <iostream>
+#include <algorithm>
 
 #define PI 3.14159f
 #define PI2 PI * 0.5f
@@ -17,10 +20,68 @@ static float moveSpeed = 300;
 static float rotSpeed = 4;
 static int log2MapBlockSize = 0;
 
+// Sprite system
+Sprite sprites[MAX_SPRITES];
+int numSprites = 0;
+
+// Depth buffer for sprite rendering
+static float depthBuffer[600];
+
 //Initialization
 void raycastRendererInit(int screenW, int screenH) {
 	init(screenW, screenH);
 	log2MapBlockSize = (int) log2(mapBlockSize);
+	initSprites();
+	initGameState();
+}
+
+void initSprites() {
+	numSprites = 0;
+
+	// Clear all sprites
+	for (int i = 0; i < MAX_SPRITES; i++) {
+		sprites[i].type = 0;
+		sprites[i].state = 0;
+		sprites[i].x = 0;
+		sprites[i].y = 0;
+		sprites[i].distance = 0;
+	}
+
+	// Add test sprites to the map
+	// Lamp in center of room
+	sprites[numSprites].type = 1;
+	sprites[numSprites].x = 192;
+	sprites[numSprites].y = 192;
+	numSprites++;
+
+	// Barrel
+	sprites[numSprites].type = 2;
+	sprites[numSprites].x = 128;
+	sprites[numSprites].y = 256;
+	numSprites++;
+
+	// Pillar
+	sprites[numSprites].type = 3;
+	sprites[numSprites].x = 320;
+	sprites[numSprites].y = 192;
+	numSprites++;
+
+	// Green object
+	sprites[numSprites].type = 4;
+	sprites[numSprites].x = 256;
+	sprites[numSprites].y = 128;
+	numSprites++;
+
+	// Additional lamps
+	sprites[numSprites].type = 1;
+	sprites[numSprites].x = 160;
+	sprites[numSprites].y = 160;
+	numSprites++;
+
+	sprites[numSprites].type = 2;
+	sprites[numSprites].x = 224;
+	sprites[numSprites].y = 224;
+	numSprites++;
 }
 
 float get2DVectorLength(float ax, float ay, float bx, float by) {
@@ -247,6 +308,9 @@ void draw3DMap(float drawThickness = 1.0f) {
 		float antiFisheyeAngle = getNewAngleSafely(playerAngle - rayAngle);
 		rayDist *= cos(antiFisheyeAngle);
 
+		// Store depth for sprite rendering
+		depthBuffer[x] = rayDist;
+
 		//Setup 3D walls
 		float maxWallHeight = screenHeight;
 		float lineHeight = (mapLengthX * mapLengthY * maxWallHeight) / rayDist;
@@ -466,6 +530,154 @@ void swapTileIfInFrontOfPlayer(int tileToDestroy, int replacementTile) {
 	}
 }
 
+void renderSprites(float* depthBuffer) {
+	// Calculate distance from player to each sprite
+	for (int i = 0; i < numSprites; i++) {
+		sprites[i].distance = get2DVectorLength(playerPosX, playerPosY, sprites[i].x, sprites[i].y);
+	}
+
+	// Sort sprites by distance (farthest first)
+	std::sort(sprites, sprites + numSprites, [](const Sprite& a, const Sprite& b) {
+		return a.distance > b.distance;
+	});
+
+	// Render each sprite
+	for (int i = 0; i < numSprites; i++) {
+		if (sprites[i].type == 0) continue;
+
+		// Translate sprite position to relative to camera
+		float spriteX = sprites[i].x - playerPosX;
+		float spriteY = sprites[i].y - playerPosY;
+
+		// Transform sprite with inverse camera matrix
+		float invDet = 1.0f / (playerDX * (-playerDY) - (-playerDX) * playerDY);
+		float transformX = invDet * ((-playerDY) * spriteX - (-playerDX) * spriteY);
+		float transformY = invDet * (-playerDY * spriteX + playerDX * spriteY);
+
+		// Skip if sprite is behind player
+		if (transformY <= 0) continue;
+
+		// Calculate sprite screen x position
+		int spriteScreenX = (int)((screenWidth / 2) * (1 + transformX / transformY));
+
+		// Calculate sprite height
+		int spriteSize = 32;  // Sprite texture size
+		int spriteHeight = abs((int)(screenHeight / transformY));
+		int drawStartY = -spriteHeight / 2 + screenHeight / 2;
+		if (drawStartY < 0) drawStartY = 0;
+		int drawEndY = spriteHeight / 2 + screenHeight / 2;
+		if (drawEndY >= screenHeight) drawEndY = screenHeight - 1;
+
+		// Calculate sprite width
+		int spriteWidth = abs((int)(screenHeight / transformY));
+		int drawStartX = -spriteWidth / 2 + spriteScreenX;
+		if (drawStartX < 0) drawStartX = 0;
+		int drawEndX = spriteWidth / 2 + spriteScreenX;
+		if (drawEndX >= screenWidth) drawEndX = screenWidth - 1;
+
+		// Draw sprite
+		for (int stripe = drawStartX; stripe < drawEndX; stripe++) {
+			// Check if sprite is in front of wall
+			if (transformY < depthBuffer[stripe]) {
+				for (int y = drawStartY; y < drawEndY; y++) {
+					// Calculate texture coordinates
+					int texX = (int)(256 * (stripe - (-spriteWidth / 2 + spriteScreenX)) * spriteSize / spriteWidth) / 256;
+					int texY = (int)(((y - drawStartY) * spriteSize) / (drawEndY - drawStartY));
+
+					// Draw sprite pixel based on type
+					int r = 0, g = 0, b = 0;
+					switch (sprites[i].type) {
+					case 1: // Lamp (yellow)
+						r = 255; g = 255; b = 0;
+						break;
+					case 2: // Barrel (brown)
+						r = 139; g = 69; b = 19;
+						break;
+					case 3: // Pillar (gray)
+						r = 128; g = 128; b = 128;
+						break;
+					case 4: // Green object
+						r = 0; g = 255; b = 0;
+						break;
+					default:
+						r = 255; g = 0; b = 255; // Magenta for unknown
+						break;
+					}
+
+					// Simple transparency check (skip black pixels)
+					if (r != 0 || g != 0 || b != 0) {
+						setDrawColor(r, g, b);
+						drawPoint(stripe, y, 1);
+					}
+				}
+			}
+		}
+	}
+}
+
+void drawHUD() {
+	// Draw health bar background
+	setDrawColor(50, 50, 50);
+	drawRect(10, screenHeight - 40, 210, screenHeight - 10, 0);
+
+	// Draw health bar fill
+	float healthPercent = (float)gameState.health / (float)gameState.maxHealth;
+	int healthWidth = (int)(200 * healthPercent);
+
+	if (healthPercent > 0.6f) {
+		setDrawColor(0, 255, 0);  // Green
+	} else if (healthPercent > 0.3f) {
+		setDrawColor(255, 255, 0);  // Yellow
+	} else {
+		setDrawColor(255, 0, 0);  // Red
+	}
+
+	if (healthWidth > 0) {
+		drawRect(10, screenHeight - 40, 10 + healthWidth, screenHeight - 10, 0);
+	}
+
+	// Draw ammo counter background
+	setDrawColor(50, 50, 50);
+	drawRect(screenWidth - 110, screenHeight - 40, screenWidth - 10, screenHeight - 10, 0);
+
+	// Draw ammo text (simplified - just colored boxes representing digits)
+	setDrawColor(255, 255, 255);
+	// Draw simple representation of ammo count
+	int ammoBarWidth = (gameState.ammo > 99) ? 100 : gameState.ammo;
+	if (ammoBarWidth > 0) {
+		drawRect(screenWidth - 110, screenHeight - 40, screenWidth - 110 + ammoBarWidth, screenHeight - 10, 0);
+	}
+
+	// Draw score counter (top right)
+	setDrawColor(50, 50, 50);
+	drawRect(screenWidth - 110, 10, screenWidth - 10, 40, 0);
+
+	// Draw score representation
+	setDrawColor(255, 215, 0);  // Gold color
+	int scoreBarWidth = (gameState.score > 100) ? 100 : gameState.score;
+	if (scoreBarWidth > 0) {
+		drawRect(screenWidth - 110, 10, screenWidth - 110 + scoreBarWidth, 40, 0);
+	}
+
+	// Draw weapon indicator at bottom center
+	setDrawColor(100, 100, 100);
+	drawRect(screenWidth / 2 - 30, screenHeight - 60, screenWidth / 2 + 30, screenHeight - 10, 0);
+
+	// Draw weapon type indicator
+	setDrawColor(200, 200, 200);
+	switch (gameState.currentWeapon) {
+	case 0:  // Knife
+		drawRect(screenWidth / 2 - 25, screenHeight - 55, screenWidth / 2 - 15, screenHeight - 15, 0);
+		break;
+	case 1:  // Pistol
+		drawRect(screenWidth / 2 - 20, screenHeight - 50, screenWidth / 2 + 20, screenHeight - 20, 0);
+		break;
+	case 2:  // Machine gun
+		drawRect(screenWidth / 2 - 25, screenHeight - 55, screenWidth / 2 + 25, screenHeight - 15, 0);
+		break;
+	}
+}
+
 //Loop called every frame
 void raycastRenderLoop(float dt) {
 
@@ -508,4 +720,6 @@ void raycastRenderLoop(float dt) {
 	//draw2DMap();
 	//drawPlayerOn2DMap();
 	draw3DMap();
+	renderSprites(depthBuffer);
+	drawHUD();
 }

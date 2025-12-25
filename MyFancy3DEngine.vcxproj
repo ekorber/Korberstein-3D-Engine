@@ -20,12 +20,15 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\Controls\InputControls.cpp" />
+    <ClCompile Include="src\GameState.cpp" />
     <ClCompile Include="src\Graphics\GLRenderer.cpp" />
     <ClCompile Include="src\Graphics\Raycast3DEngine.cpp" />
     <ClCompile Include="src\Application.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="src\GameState.h" />
     <ClInclude Include="src\Map.h" />
+    <ClInclude Include="src\Sprite.h" />
     <ClInclude Include="src\Controls\InputControls.h" />
     <ClInclude Include="src\Graphics\GLRenderer.h" />
     <ClInclude Include="src\Graphics\Raycast3DEngine.h" />
